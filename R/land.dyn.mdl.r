@@ -200,6 +200,8 @@
 #' }
 #'
 
+# PROVA SERVER
+
 land.dyn.mdl = function(is.land.cover.change = FALSE, is.harvest = FALSE, is.wildfire = FALSE, 
                         is.prescribed.burn = FALSE, is.drought = TRUE, is.postfire = TRUE, 
                         is.cohort.establish = TRUE, is.afforestation = TRUE, is.encroachment = TRUE, 
@@ -209,7 +211,7 @@ land.dyn.mdl = function(is.land.cover.change = FALSE, is.harvest = FALSE, is.wil
   
   options(dplyr.summarise.inform=F)
   `%notin%` = Negate(`%in%`)
-  
+
   cat("A. Data preparation ...\n")
   
   ## Create output directory to write model's outputs and log files
@@ -240,7 +242,9 @@ land.dyn.mdl = function(is.land.cover.change = FALSE, is.harvest = FALSE, is.wil
   if(spin.up & time.horizon<=10){
     lchg.schedule = fire.schedule = numeric()
   }
-  clim.schedule = seq(1, time.horizon, clim.step*10) 
+  #clim.schedule = seq(1, time.horizon, clim.step*10) 
+  clim.schedule = seq(1, time.horizon, clim.step)   # perquè així actualitzi el clima segons el clim.step a seques 
+                                                    # si clim.step=5, llavors actulaitza a 1,6,11,16 ... 
   
   ## Check the definition of the outputs writing sequence
   if(save.land){
@@ -270,28 +274,35 @@ land.dyn.mdl = function(is.land.cover.change = FALSE, is.harvest = FALSE, is.wil
   ## If provided by the user, load list of data frame with minimum and maximum temperatures 
   ## and precipitation predictions for the whole study area
   ## Check that all time steps are included and columns names is ok
+  # prova
   is.climate.change = FALSE
-  if(!is.na(clim.proj)){
+  if(!any(is.na(clim.proj))){
     # Check class of clim.proj
-    if(!inherits(clim.proj, "data.frame") | !inherits(clim.proj, "list")) {
+    if(!inherits(clim.proj, "data.frame") & !inherits(clim.proj, "list")) {
       stop("'clim.proj' must be a named data frame or a list of data frames")
     }
     # Check that column names of the unique data frame provided are correct
     if(inherits(clim.proj, "data.frame")){
-      if(sum(colnames(clim.proj) %in% c("cell.id", "tmin","tmax", "precip"))<ncol(clim.proj))
-        stop("Format of the climatic projections data frame is not correct. It has to have four
-             columns named 'cell.id', 'tmin', 'tmax', and 'precip'")
+      #if(sum(colnames(clim.proj) %in% c("cell.id", "tmin","tmax", "precip"))<ncol(clim.proj))
+        #stop("Format of the climatic projections data frame is not correct. It has to have four
+             #columns named 'cell.id', 'tmin', 'tmax', and 'precip'")
+      if(sum(colnames(clim.proj) %in% c("cell.id", "tmin","tmax", "precip", "pet"))<ncol(clim.proj)) #he afegit "pet" pq sdm.sqi també ho utilitza
+        stop("Format of the climatic projections data frame is not correct. It has to have five   
+             columns named 'cell.id', 'tmin', 'tmax', 'precip' and 'pet'") # he corregit també el missatge d'error passant de 4 a 5.
     }
     if(inherits(clim.proj, "list")){
-      if(time.horizon/clim.step!=lenght(clim.proj)){ 
+      if(time.horizon/clim.step!=length(clim.proj)){ 
         stop("The number of elements in the list of climatic projections does not match the 
              number of time steps that climate has to be updated")
       }
       else{
         for(i in 1:length(clim.proj)){
-          if(sum(colnames(clim.proj[[i]]) %in% c("cell.id", "tmin","tmax", "precip"))<ncol(clim.proj[[i]]))
-            stop("Format of the climatic projections data frame is not correct. It has to have four
-             columns named 'cell.id', 'tmin', 'tmax', and 'precip'") 
+          #if(sum(colnames(clim.proj[[i]]) %in% c("cell.id", "tmin","tmax", "precip"))<ncol(clim.proj[[i]]))
+          #stop("Format of the climatic projections data frame is not correct. It has to have four
+          #columns named 'cell.id', 'tmin', 'tmax', and 'precip'") 
+          if(sum(colnames(clim.proj[[i]]) %in% c("cell.id", "tmin","tmax", "precip", "pet"))<ncol(clim.proj[[i]])) #he afegit "pet" pq sdm.sqi també ho utilitza
+            stop("Format of the climatic projections data frame is not correct. It has to have five   
+             columns named 'cell.id', 'tmin', 'tmax', 'precip' and 'pet'") # he corregit també el missatge d'error passant de 4 a 5.
         }
       }
     }
@@ -349,10 +360,13 @@ land.dyn.mdl = function(is.land.cover.change = FALSE, is.harvest = FALSE, is.wil
   ## Start the simulations
   cat("\nB. Simulations ...\n")
   
+  clim.base <- clim ### added after detecting a bug in more than 1 run
+  
   for(irun in 1:nrun){
     
     ## Main landscape data frame 
     land = landscape
+    clim = clim.base  ### added after detecting a bug in more than 1 run
     land$typcut = NA
     land$tscut  = NA
     land$tburnt = NA
@@ -392,7 +406,9 @@ land.dyn.mdl = function(is.land.cover.change = FALSE, is.harvest = FALSE, is.wil
       }
       if((!is.climate.change & t==1) | (is.climate.change & t %in% clim.schedule)){
         aux = sdm.sqi(land, clim)
-        land = land %>% left_join(aux$land.sdm.sqi, by="cell.id")
+        land = land %>%
+          dplyr::select(-dplyr::any_of(c("sdm", "sqi"))) %>%  #MPLA: he afegit això perquè quan canvia el clima, els nous sdm i sqi substitueixen els anteriors. 
+          left_join(aux$land.sdm.sqi, by="cell.id")
         sdm = aux$sdm
       }
       
@@ -683,7 +699,8 @@ land.dyn.mdl = function(is.land.cover.change = FALSE, is.harvest = FALSE, is.wil
         burnt.cells <- fire.out[[2]] %>% select(-igni)
         if(nrow(burnt.cells)>0){
           aux <- left_join(burnt.cells, select(land, cell.id, spp, biom), by="cell.id") %>%
-            mutate(biom.burnt=ifelse(fintensity>fire.intens.th, biom, biom*(1-fintensity))) 
+            #mutate(biom.burnt=ifelse(fintensity>fire.intens.th, biom, biom*(1-fintensity)))
+            mutate(biom.burnt=ifelse(fintensity>params$fire.intens.th, biom, biom*(1-fintensity)))  #fire.intens.th no existeix com a objecte independent. El paràmetre existeix dins de params i el mateix fitxer l’utilitza correctament així en el bloc d’incendis forestals: params$fire.intens.th.
           emissions = aux %>% filter(spp<=13) %>% left_join(ba.carbon, by="spp") %>% mutate(carbon=biom*c_ba)
           if(nrow(emissions)>0){
             track.cbalance = rbind(track.cbalance, data.frame(run=irun, year=t, 
@@ -693,11 +710,15 @@ land.dyn.mdl = function(is.land.cover.change = FALSE, is.harvest = FALSE, is.wil
         # Track pb and Done with prescribed burns!
         if(nrow(fire.out[[1]])>0){
           track.pb = rbind(track.pb, data.frame(run=irun, fire.out[[1]][,c(1,3,4,6,7,9)]))
-          pb.cells = fire.out[[2]] %>% select(-igni)  
+          #pb.cells = fire.out[[2]] %>% select(-igni)   #HE TINGUT ERROR PERQUÈ PB ACABAVEN GENERAN BIOMASSA<0, FAIG ELS SEGÜENTS CANVIS
+          pb.cells = fire.out[[2]] %>% select(-igni) %>%
+            mutate(biom.loss.frac = pmin(pmax(fintensity, 0), 1))  #AFEGINT AQUEST MUTATE()
+          
           land$tsdist[land$cell.id %in% pb.cells$cell.id] = 0
           land$tburnt[land$cell.id %in% pb.cells$cell.id] = land$tburnt[land$cell.id %in% pb.cells$cell.id] + 1
           land$typdist[land$cell.id %in% pb.cells$cell.id] = "pb"
-          land$biom[land$cell.id %in% pb.cells$cell.id] = land$biom[land$cell.id %in% pb.cells$cell.id]*(1-pb.cells$fintensity)
+          #land$biom[land$cell.id %in% pb.cells$cell.id] = land$biom[land$cell.id %in% pb.cells$cell.id]*(1-pb.cells$fintensity)  #TAMBÉ MODIFICO AQUEST PER EL MATEIX ERROR ANTERIOR 
+          land$biom[land$cell.id %in% pb.cells$cell.id] = land$biom[land$cell.id %in% pb.cells$cell.id]*(1-pb.cells$biom.loss.frac) #HE CANVIAT fintensity per biom.loss.frac
         }
       }
       
@@ -866,7 +887,7 @@ land.dyn.mdl = function(is.land.cover.change = FALSE, is.harvest = FALSE, is.wil
       if(save.land & t %in% out.seq){
         if(!file.exists(out.path))
           dir.create(file.path(out.path), showWarnings = FALSE) 
-        saveRDS(land, file=paste0(out.path, "landscape_", irun, "t", t, ".rds"))
+        saveRDS(land, file=file.path(out.path, paste0("landscape_", irun, "t", t, ".rds")))
       }
       
     } # t
